@@ -7,7 +7,7 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
@@ -92,20 +92,78 @@ class LLMClient:
             return ChatOpenAI(**kwargs)
         raise ValueError(f"Unsupported LLM_PROVIDER: {provider}")
 
-    def invoke(self, system_prompt: str, user_prompt: str) -> str:
-        """Invoke the configured chat model and return string content."""
+    def invoke(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        stream_callback: Callable[[int, float], None] | None = None,
+    ) -> str:
+        """Invoke the configured chat model (streaming when supported) and return string content."""
         messages = [
             SystemMessage(content=system_prompt),
             HumanMessage(content=user_prompt),
         ]
         t0 = time.perf_counter()
-        response = self._model.invoke(messages)
-        dur_ms = int((time.perf_counter() - t0) * 1000)
+        chunks_text: list[str] = []
+        usage_meta: dict[str, Any] = {}
+        est_out_tokens = 0
 
-        usage_meta = getattr(response, "usage_metadata", None) or {}
+        if hasattr(self._model, "stream"):
+            try:
+                for chunk in self._model.stream(messages):
+                    c = getattr(chunk, "content", "")
+                    if isinstance(c, list):
+                        text = "".join(
+                            part.get("text", "") if isinstance(part, dict) else str(part)
+                            for part in c
+                        )
+                    else:
+                        text = str(c or "")
+                    if text:
+                        chunks_text.append(text)
+                        est_out_tokens += max(1, len(text) // 4)
+                    chunk_usage = getattr(chunk, "usage_metadata", None)
+                    if chunk_usage:
+                        usage_meta = dict(chunk_usage)
+                    if stream_callback:
+                        elapsed_ms = int((time.perf_counter() - t0) * 1000)
+                        live_out = int(usage_meta.get("output_tokens", 0) or est_out_tokens)
+                        live_tps = (
+                            round(live_out / (elapsed_ms / 1000.0), 1)
+                            if elapsed_ms > 0 and live_out > 0
+                            else 0.0
+                        )
+                        stream_callback(elapsed_ms, live_tps)
+                content_str = "".join(chunks_text)
+            except Exception:
+                response = self._model.invoke(messages)
+                usage_meta = dict(getattr(response, "usage_metadata", None) or {})
+                raw_c = response.content
+                content_str = (
+                    "".join(
+                        part.get("text", "") if isinstance(part, dict) else str(part)
+                        for part in raw_c
+                    )
+                    if isinstance(raw_c, list)
+                    else str(raw_c)
+                )
+        else:
+            response = self._model.invoke(messages)
+            usage_meta = dict(getattr(response, "usage_metadata", None) or {})
+            raw_c = response.content
+            content_str = (
+                "".join(
+                    part.get("text", "") if isinstance(part, dict) else str(part)
+                    for part in raw_c
+                )
+                if isinstance(raw_c, list)
+                else str(raw_c)
+            )
+
+        dur_ms = int((time.perf_counter() - t0) * 1000)
         in_tok = int(usage_meta.get("input_tokens", 0) or 0)
-        out_tok = int(usage_meta.get("output_tokens", 0) or 0)
-        tot_tok = int(usage_meta.get("total_tokens", in_tok + out_tok) or 0)
+        out_tok = int(usage_meta.get("output_tokens", 0) or est_out_tokens)
+        tot_tok = int(usage_meta.get("total_tokens", in_tok + out_tok) or (in_tok + out_tok))
         tps = round(out_tok / (dur_ms / 1000.0), 1) if dur_ms > 0 and out_tok > 0 else 0.0
         self.last_usage = LLMUsage(
             input_tokens=in_tok,
@@ -114,14 +172,7 @@ class LLMClient:
             duration_ms=dur_ms,
             tokens_per_sec=tps,
         )
-
-        content = response.content
-        if isinstance(content, list):
-            return "".join(
-                part.get("text", "") if isinstance(part, dict) else str(part)
-                for part in content
-            )
-        return str(content)
+        return content_str
 
 
 def get_llm_client() -> LLMClient:

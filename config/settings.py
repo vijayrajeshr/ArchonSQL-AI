@@ -21,9 +21,9 @@ class Settings(BaseSettings):
     app_name: str = Field(default="Archon SQL")
     log_level: str = Field(default="INFO")
 
-    # Analytics Database
-    db_dialect: Literal["duckdb", "sqlite", "postgresql"] = Field(default="duckdb")
-    database_path: str = Field(default="data/archon.duckdb")
+    # Analytics Database (SQLite)
+    db_dialect: Literal["sqlite"] = Field(default="sqlite")
+    database_path: str = Field(default="data/archon.db")
 
     # Isolated Audit Log Database
     audit_db_path: str = Field(default="data/audit.db")

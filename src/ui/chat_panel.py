@@ -7,10 +7,16 @@ from typing import Any
 import streamlit as st
 
 from src.agents.graph import run_archon_query
+from src.core.telemetry import format_compact_tokens, get_diagnostic_logger
 from src.db.connector import DatabaseConnector
 from src.ui.chart_renderer import render_chart
 from src.ui.results_table import render_results_table
 from src.ui.sql_trace import render_sql_trace
+
+
+@st.cache_resource
+def _get_cached_logger():
+    return get_diagnostic_logger()
 
 
 def _render_diagnostics(payload: dict[str, Any], show_live_logs: bool) -> None:
@@ -22,13 +28,16 @@ def _render_diagnostics(payload: dict[str, Any], show_live_logs: bool) -> None:
     tps = round(out_tok / (llm_ms / 1000.0), 1) if llm_ms > 0 and out_tok > 0 else 0.0
 
     m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Total Tokens", f"{tot_tok:,}")
-    m2.metric("In / Out Tokens", f"{in_tok:,} / {out_tok:,}")
+    m1.metric("Total Tokens", format_compact_tokens(tot_tok))
+    m2.metric(
+        "In / Out",
+        f"{format_compact_tokens(in_tok)} / {format_compact_tokens(out_tok)}",
+    )
     m3.metric("Speed", f"{tps} tok/s")
     m4.metric("LLM Latency", f"{llm_ms} ms")
 
     if show_live_logs and payload.get("logs"):
-        with st.expander("📋 Live Diagnostic Log", expanded=False):
+        with st.expander("Live Diagnostic Log", expanded=False):
             st.code("\n".join(payload["logs"]), language="text")
 
 
@@ -111,9 +120,21 @@ def render_chat_panel(sidebar_cfg: dict[str, Any]) -> None:
             st.markdown(prompt)
 
         with st.chat_message("assistant"):
+            live_logs: list[str] = []
+            log_placeholder = None
+            if sidebar_cfg["show_live_logs"]:
+                with st.expander("Live Diagnostic Log", expanded=True):
+                    log_placeholder = st.empty()
+                    log_placeholder.code("Initializing Archon SQL pipeline...", language="text")
+
             with st.status("Running Archon SQL...", expanded=True) as status_box:
                 def _on_status(step_msg: str) -> None:
                     status_box.update(label=step_msg, state="running")
+
+                def _on_log(line: str) -> None:
+                    live_logs.append(line)
+                    if log_placeholder is not None:
+                        log_placeholder.code("\n".join(live_logs), language="text")
 
                 connector = DatabaseConnector(
                     dialect=sidebar_cfg["dialect"],
@@ -132,6 +153,8 @@ def render_chat_panel(sidebar_cfg: dict[str, Any]) -> None:
                     chat_history=history,
                     prev_sql=st.session_state.prev_sql,
                     status_callback=_on_status,
+                    log_callback=_on_log,
+                    diagnostic_logger=_get_cached_logger(),
                     connector=connector,
                 )
                 final_state_label = (

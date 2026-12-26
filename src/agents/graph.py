@@ -16,6 +16,7 @@ from src.agents.state import ArchonState, AttemptRecord
 from src.agents.synthesizer import synthesize_answer
 from src.core.exceptions import ExecutionError, GuardrailError
 from src.core.guardrails import validate_sql
+from src.core.telemetry import format_log_line, get_diagnostic_logger
 from src.db.connector import DatabaseConnector
 from src.db.introspector import SchemaIntrospector
 from src.db.query_log import AuditLogger
@@ -29,6 +30,8 @@ def build_archon_graph(
     introspector: SchemaIntrospector | None = None,
     audit_logger: AuditLogger | None = None,
     status_callback: Callable[[str], None] | None = None,
+    log_callback: Callable[[str], None] | None = None,
+    diagnostic_logger: Any | None = None,
 ) -> Any:
     """Build and compile the LangGraph self-healing SQL workflow."""
     settings = get_settings()
@@ -36,10 +39,18 @@ def build_archon_graph(
     db_conn = connector or DatabaseConnector()
     db_intro = introspector or SchemaIntrospector(db_conn)
     auditor = audit_logger or AuditLogger()
+    diag_logger = diagnostic_logger or get_diagnostic_logger()
 
     def _notify(msg: str) -> None:
         if status_callback:
             status_callback(msg)
+
+    def _emit_log(logs: list[str], stage: str, message: str) -> None:
+        line = format_log_line(stage, message)
+        logs.append(line)
+        diag_logger.info(line)
+        if log_callback:
+            log_callback(line)
 
     def _collect_usage(state: ArchonState, step_name: str, logs: list[str]) -> dict[str, Any]:
         usage = getattr(llm_client, "last_usage", None)
@@ -49,10 +60,10 @@ def build_archon_graph(
         out_t = state.get("output_tokens", 0) + usage.output_tokens
         tot_t = state.get("total_tokens", 0) + usage.total_tokens
         tot_ms = state.get("total_llm_ms", 0) + usage.duration_ms
-        logs.append(
-            f"[{step_name}] {usage.duration_ms} ms | "
-            f"tokens: {usage.input_tokens} in / {usage.output_tokens} out "
-            f"({usage.tokens_per_sec} tok/s)"
+        _emit_log(
+            logs,
+            step_name,
+            f"{usage.duration_ms} ms | tokens: {usage.input_tokens} in / {usage.output_tokens} out ({usage.tokens_per_sec} tok/s)",
         )
         return {
             "logs": logs,
@@ -66,8 +77,10 @@ def build_archon_graph(
         _notify("Planning...")
         logs = list(state.get("logs", []))
         res = plan_query(state, llm_client, db_intro)
-        logs.append(
-            f"[PLAN] intent={res.get('intent')} | tables={res.get('relevant_tables')} | allowed={res.get('allowed_tables')}"
+        _emit_log(
+            logs,
+            "PLAN",
+            f"intent={res.get('intent')} | tables={res.get('relevant_tables')} | allowed={res.get('allowed_tables')}",
         )
         res.update(_collect_usage(state, "PLAN_LLM", logs))
         return res
@@ -88,6 +101,7 @@ def build_archon_graph(
         attempt_num = state.get("attempts", 0) + 1
         sql = state.get("current_sql", "")
         trace = list(state.get("attempt_trace", []))
+        logs = list(state.get("logs", []))
         t0 = time.perf_counter()
 
         _notify("Validating AST...")
@@ -103,6 +117,7 @@ def build_archon_graph(
             )
         except GuardrailError as exc:
             dur = int((time.perf_counter() - t0) * 1000)
+            _emit_log(logs, "ERROR", f"Attempt {attempt_num} GuardrailError ({dur} ms): {exc}")
             trace.append(
                 AttemptRecord(
                     attempt=attempt_num,
@@ -114,6 +129,7 @@ def build_archon_graph(
             return {
                 "attempts": attempt_num,
                 "attempt_trace": trace,
+                "logs": logs,
                 "last_error": str(exc),
                 "last_error_type": "guardrail",
             }
@@ -126,6 +142,7 @@ def build_archon_graph(
             )
         except ExecutionError as exc:
             dur = int((time.perf_counter() - t0) * 1000)
+            _emit_log(logs, "ERROR", f"Attempt {attempt_num} ExecutionError ({dur} ms): {exc}")
             trace.append(
                 AttemptRecord(
                     attempt=attempt_num,
@@ -138,9 +155,12 @@ def build_archon_graph(
                 "current_sql": guard_res.sql,
                 "attempts": attempt_num,
                 "attempt_trace": trace,
+                "logs": logs,
                 "last_error": str(exc),
                 "last_error_type": "execution",
             }
+
+        _emit_log(logs, "SQL_EXEC", f"Attempt {attempt_num} succeeded: {res.row_count} row(s) in {res.execution_ms} ms")
 
         trace.append(
             AttemptRecord(
@@ -178,6 +198,7 @@ def build_archon_graph(
             "final_sql": guard_res.sql,
             "attempts": attempt_num,
             "attempt_trace": trace,
+            "logs": logs,
             "columns": res.columns,
             "rows": res.rows,
             "row_count": res.row_count,
@@ -191,7 +212,7 @@ def build_archon_graph(
         max_heal = state.get("max_heal_attempts", settings.max_heal_attempts)
         _notify(f"Self-Healing (Attempt {attempt_num}/{max_heal})...")
         logs = list(state.get("logs", []))
-        logs.append(f"[HEAL] Attempt {attempt_num}/{max_heal} | error={state.get('last_error')}")
+        _emit_log(logs, "SQL_RETRY", f"Attempt {attempt_num}/{max_heal} | error={state.get('last_error')}")
         res = heal_sql(state, llm_client)
         res.update(_collect_usage(state, "HEAL_LLM", logs))
         return res
@@ -295,6 +316,8 @@ def run_archon_query(
     chat_history: list[dict[str, str]] | None = None,
     prev_sql: str | None = None,
     status_callback: Callable[[str], None] | None = None,
+    log_callback: Callable[[str], None] | None = None,
+    diagnostic_logger: Any | None = None,
     llm: LLMClient | None = None,
     connector: DatabaseConnector | None = None,
     introspector: SchemaIntrospector | None = None,
@@ -308,6 +331,8 @@ def run_archon_query(
         introspector=introspector,
         audit_logger=audit_logger,
         status_callback=status_callback,
+        log_callback=log_callback,
+        diagnostic_logger=diagnostic_logger,
     )
     initial_state: ArchonState = {
         "run_id": str(uuid.uuid4()),

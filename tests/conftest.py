@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import sqlite3
 import sys
 from pathlib import Path
 
-import duckdb
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -19,17 +19,18 @@ from src.db.query_log import AuditLogger
 
 @pytest.fixture()
 def temp_duckdb(tmp_path: Path) -> DatabaseConnector:
-    db_file = tmp_path / "test_archon.duckdb"
+    db_file = tmp_path / "test_archon.db"
     schema_sql = (ROOT / "db" / "init" / "001_schema.sql").read_text(encoding="utf-8")
     seed_sql = (ROOT / "db" / "init" / "002_seed.sql").read_text(encoding="utf-8")
 
-    conn = duckdb.connect(str(db_file))
-    conn.execute(schema_sql)
-    conn.execute(seed_sql)
+    conn = sqlite3.connect(str(db_file))
+    conn.executescript(schema_sql)
+    conn.executescript(seed_sql)
+    conn.commit()
     conn.close()
 
     clear_schema_cache()
-    return DatabaseConnector(dialect="duckdb", database_path=str(db_file))
+    return DatabaseConnector(dialect="sqlite", database_path=str(db_file))
 
 
 @pytest.fixture()

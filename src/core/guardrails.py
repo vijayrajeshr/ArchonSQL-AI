@@ -52,12 +52,12 @@ def mask_pii_value(value: object) -> object:
 
 
 def _normalize_dialect(dialect: str) -> str:
-    return _DIALECT_MAP.get(dialect.lower(), "duckdb")
+    return "sqlite"
 
 
 def validate_sql(
     sql: str,
-    dialect: str = "duckdb",
+    dialect: str = "sqlite",
     allowed_tables: Iterable[str] = ("customers", "products", "orders", "order_items"),
     blocked_schemas: Iterable[str] = (
         "information_schema",

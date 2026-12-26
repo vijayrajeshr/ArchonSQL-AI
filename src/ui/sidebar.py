@@ -26,20 +26,13 @@ def render_sidebar() -> dict[str, Any]:
         st.title("⚡ Archon SQL")
         st.caption("Self-Healing Local Analytics Copilot")
 
-        dialect = st.selectbox(
-            "Database Dialect",
-            options=["duckdb", "sqlite", "postgresql"],
-            index=["duckdb", "sqlite", "postgresql"].index(settings.db_dialect),
-        )
-
+        dialect = "sqlite"
         db_path = settings.database_path
-        if dialect == "sqlite" and db_path.endswith(".duckdb"):
-            db_path = "data/archon.db"
 
         connector = DatabaseConnector(dialect=dialect, database_path=db_path)
         healthy = connector.health_check()
         status_dot = "🟢 Connected" if healthy else "🔴 Disconnected"
-        st.markdown(f"**Status:** {status_dot} (`{dialect}`)")
+        st.markdown(f"**Database:** {status_dot} (`SQLite` · `{db_path}`)")
 
         st.divider()
         st.subheader("Controls")

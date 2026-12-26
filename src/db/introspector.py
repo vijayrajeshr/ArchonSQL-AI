@@ -79,25 +79,11 @@ class SchemaIntrospector:
         return "\n\n".join(parts)
 
     def _introspect_tables(self) -> list[TableSchema]:
-        dialect = self.connector.dialect
-        if dialect == "duckdb":
-            tbl_res = self.connector.execute(
-                "SELECT table_name FROM information_schema.tables "
-                "WHERE table_schema = 'main' ORDER BY table_name"
-            )
-            table_names = [r["table_name"] for r in tbl_res.rows]
-        elif dialect == "sqlite":
-            tbl_res = self.connector.execute(
-                "SELECT name AS table_name FROM sqlite_master "
-                "WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
-            )
-            table_names = [r["table_name"] for r in tbl_res.rows]
-        else:
-            tbl_res = self.connector.execute(
-                "SELECT table_name FROM information_schema.tables "
-                "WHERE table_schema = 'public' ORDER BY table_name"
-            )
-            table_names = [r["table_name"] for r in tbl_res.rows]
+        tbl_res = self.connector.execute(
+            "SELECT name AS table_name FROM sqlite_master "
+            "WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        )
+        table_names = [r["table_name"] for r in tbl_res.rows]
 
         # Known FK relationships for clean badges across dialects
         known_fks = {
@@ -115,33 +101,17 @@ class SchemaIntrospector:
         schemas: list[TableSchema] = []
         for tname in table_names:
             columns: list[ColumnInfo] = []
-            if dialect == "sqlite":
-                col_res = self.connector.execute(f"PRAGMA table_info('{tname}')")
-                for r in col_res.rows:
-                    cname = r["name"]
-                    columns.append(
-                        ColumnInfo(
-                            name=cname,
-                            data_type=str(r["type"] or "TEXT"),
-                            is_pk=bool(r["pk"]) or (tname, cname) in known_pks,
-                            fk_target=known_fks.get((tname, cname)),
-                        )
+            col_res = self.connector.execute(f"PRAGMA table_info('{tname}')")
+            for r in col_res.rows:
+                cname = r["name"]
+                columns.append(
+                    ColumnInfo(
+                        name=cname,
+                        data_type=str(r["type"] or "TEXT"),
+                        is_pk=bool(r["pk"]) or (tname, cname) in known_pks,
+                        fk_target=known_fks.get((tname, cname)),
                     )
-            else:
-                col_res = self.connector.execute(
-                    f"SELECT column_name, data_type FROM information_schema.columns "
-                    f"WHERE table_name = '{tname}' ORDER BY ordinal_position"
                 )
-                for r in col_res.rows:
-                    cname = r["column_name"]
-                    columns.append(
-                        ColumnInfo(
-                            name=cname,
-                            data_type=str(r["data_type"]),
-                            is_pk=(tname, cname) in known_pks,
-                            fk_target=known_fks.get((tname, cname)),
-                        )
-                    )
 
             sample_res = self.connector.execute(f"SELECT * FROM {tname} LIMIT 3")
             schemas.append(

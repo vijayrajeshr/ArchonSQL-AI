@@ -9,8 +9,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import duckdb
-
 from config.settings import get_settings
 from src.core.exceptions import ExecutionError
 from src.core.guardrails import mask_pii_value
@@ -41,21 +39,11 @@ class DatabaseConnector:
         self.timeout_seconds = timeout_seconds or settings.query_timeout_seconds
         self.masked_columns = settings.masked_columns_set
 
-    def _connect(self) -> Any:
-        if self.dialect == "duckdb":
-            path = Path(self.database_path)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            return duckdb.connect(str(path), read_only=False)
-        if self.dialect == "sqlite":
-            raw_path = self.database_path.replace("sqlite:///", "")
-            path = Path(raw_path)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            return sqlite3.connect(str(path), check_same_thread=False)
-        if self.dialect == "postgresql":
-            import psycopg
-
-            return psycopg.connect(self.database_path)
-        raise ExecutionError(f"Unsupported database dialect: {self.dialect}")
+    def _connect(self) -> sqlite3.Connection:
+        raw_path = self.database_path.replace("sqlite:///", "")
+        path = Path(raw_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return sqlite3.connect(str(path), check_same_thread=False)
 
     def health_check(self) -> bool:
         """Return True if database connection succeeds."""
@@ -76,11 +64,6 @@ class DatabaseConnector:
         def _run() -> tuple[list[str], list[tuple[Any, ...]]]:
             conn = self._connect()
             try:
-                if self.dialect == "duckdb":
-                    cur = conn.execute(sql)
-                    cols = [d[0] for d in cur.description] if cur.description else []
-                    data = cur.fetchall()
-                    return cols, data
                 cur = conn.cursor()
                 cur.execute(sql)
                 cols = [d[0] for d in cur.description] if cur.description else []
