@@ -8,6 +8,13 @@
 
 ## Quick Start (Local)
 
+### One-Command Start (Windows)
+```powershell
+.\start.bat
+```
+*(Automatically checks Python 3.11+, creates `.venv`, installs dependencies, copies `.env`, seeds the database, and launches Streamlit at `http://127.0.0.1:8501`.)*
+
+### macOS / Linux / Git Bash
 ```bash
 # 1. Run local setup (creates .venv, installs deps, copies .env, seeds DB)
 chmod +x scripts/setup.sh scripts/run.sh

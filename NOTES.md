@@ -49,6 +49,14 @@ User Question
 
 ## How to Start the App
 
+### One-Command Start (Windows)
+```powershell
+.\start.bat
+```
+*(Automatically checks Python 3.11+, creates `.venv`, installs dependencies, copies `.env`, seeds the database, and launches Streamlit at **http://127.0.0.1:8501**.)*
+
+### Manual / macOS / Linux Setup
+
 ### 1. First-Time Setup
 ```bash
 # macOS / Linux / Git Bash (Windows)
