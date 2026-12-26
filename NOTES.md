@@ -77,3 +77,7 @@ source .venv/bin/activate
 pytest -v
 # or: make test
 ```
+### Others:
+```
+.venv\Scripts\streamlit.exe run src\app.py --server.address 127.0.0.1 --server.port 8501
+```
