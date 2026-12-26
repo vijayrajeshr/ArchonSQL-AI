@@ -1,4 +1,5 @@
-# Archon SQL
+<img width="1505" height="807" alt="ARCHONSQL-TITLE" src="https://github.com/user-attachments/assets/7ab64753-8c64-49a9-aa18-3010a86adb2e" />
+
 
 **Archon SQL** is a **Self-Healing SQL & Data Analytics Copilot** designed for 100% local, single-process execution. It translates natural-language questions into validated SQL, catches syntax, schema, and guardrail errors automatically, and self-heals failed queries before returning verified insights, tables, and interactive Plotly charts inside a Streamlit web app.
 
